@@ -5,6 +5,9 @@ permissions:
 jobs:
   regression:
     runs-on: windows-latest
+    strategy:
+      matrix:
+        python: ['3.12', '3.13']
     env:
       PYTHONUTF8: "1"
     defaults:
@@ -14,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -52,5 +55,5 @@ jobs:
       - run: npm --prefix extensions/vscode run package
       - uses: actions/upload-artifact@v4
         with:
-          name: vision-learning-hub-vsix
+          name: vision-learning-hub-vsix-python-${{ matrix.python }}
           path: releases/*.vsix

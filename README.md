@@ -1,5 +1,7 @@
 # Vision Learning Hub · 视觉学习实验室
 
+**0.23.0：没有 Python 也能一键开始。** Windows x64 用户安装插件后，可自动准备独立 Python、OpenCV、NumPy 和学习服务依赖；显示四阶段进度，支持取消、重试与环境复用，成功后进入平台。保留已有解释器与学习记录，新增学习环境终端。首次配置需要联网。[首次使用指南](VisionLearningHub/docs/首次自动配置环境指南-0.23.0.md)。
+
 **0.22.0：记录下一步与卡点，建立自己的复习清单。** 学习台新增“下一步学 / 暂时卡住 / 待复习”三种个人安排，支持备注、筛选、搜索、局部清除及随笔记导出；保存失败保留输入，未保存编辑有离开保护。安排与正式成绩独立，并纳入完整备份。[使用指南](VisionLearningHub/docs/学习安排与卡点复习指南-0.22.0.md)。
 
 <details>
@@ -52,9 +54,9 @@ E07 新增 ORB 特征、Hamming 筛选、RANSAC 定位、拟合对比、匹配�
 
 [![检查状态](https://github.com/CaoYujie-code/VisionLearningHub/actions/workflows/check.yml/badge.svg)](https://github.com/CaoYujie-code/VisionLearningHub/actions/workflows/check.yml)
 
-[下载安装包](https://github.com/CaoYujie-code/VisionLearningHub/releases) · [双模式学习指南](VisionLearningHub/docs/双模式工程学习指南-0.6.0.md) · [官方资料导航](VisionLearningHub/docs/官方学习资料导航.md) · [验收记录](VisionLearningHub/docs/验收记录-0.22.0.md)
+[下载安装包](https://github.com/CaoYujie-code/VisionLearningHub/releases) · [双模式学习指南](VisionLearningHub/docs/双模式工程学习指南-0.6.0.md) · [官方资料导航](VisionLearningHub/docs/官方学习资料导航.md) · [验收记录](VisionLearningHub/docs/验收记录-0.23.0.md)
 
-> 当前源码版本为 **0.22.0**。安装包以 GitHub Releases 实际发布版本为准；已有插件可执行 **Vision: 检查插件更新**，首次安装可下载 VSIX。插件暂未发布到 Visual Studio Marketplace。
+> 当前源码版本为 **0.23.0**。安装包以 GitHub Releases 实际发布版本为准；已有插件可执行 **Vision: 检查插件更新**，首次安装可下载 VSIX。插件暂未发布到 Visual Studio Marketplace。
 
 ## 0.22.0：安排学习，记下具体卡点
 
@@ -276,8 +278,8 @@ T11 把四种旋转与模板误差逐项列出，再看最佳对齐后的差异�
 
 1. 从 [GitHub Releases](https://github.com/CaoYujie-code/VisionLearningHub/releases) 下载实际已发布的 `.vsix`；也可以按下文自行构建当前源码版本。
 2. VS Code → 扩展 → 右上角 `…` → **从 VSIX 安装**。
-3. 打开一个可信任的本地文件夹作为学习工作区，为其准备 Python 3.12 环境并安装应用内的 `requirements.lock.txt`。
-4. 打开“视觉学习”，执行 **Vision: Python 环境设置与检查**，选择兼容的解释器。
+3. 打开一个可信任的本地文件夹作为学习工作区。Windows x64 无需预装 Python；首次配置需要联网。
+4. 打开“视觉学习”，点击 **一键配置学习环境**，等待安装检查通过。已有环境可通过 **Vision: Python 环境设置与检查** 选择。
 5. 打开题目或工程，点击“打开代码文件”或“打开本块代码”，在原生编辑器中编写并运行。
 
 扩展是可选安装的，禁用或卸载使用 VS Code 标准扩展操作。Python 断点调试需自行安装 Microsoft Python Debugger（`ms-python.debugpy`）；建议安装 Python 与 Pylance 获取编辑支持。
@@ -341,7 +343,7 @@ npm --prefix extensions/vscode test
 npm --prefix extensions/vscode run package
 ```
 
-安装包生成在外层仓库的 `releases/`。VSIX 包含前端资源、Python 业务代码与教学素材；Python 解释器及依赖使用本机环境。
+安装包生成在外层仓库的 `releases/`。VSIX 包含前端资源、Python 业务代码与教学素材；Python 解释器及依赖可在 Windows x64 首次一键下载配置，或继续使用已有本机环境。
 
 ```powershell
 # 在内层应用目录执行；各测试使用独立学习数据

@@ -5,8 +5,9 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const net = require('node:net');
 const {spawn} = require('node:child_process');
-const {probePython,describeReport}=require('./environment.cjs');
+const {probePython,describeReport,findSystemPython}=require('./environment.cjs');
 const {Updater}=require('./updater.cjs');
+const {bootstrap,readManaged,workspaceKey,supported}=require('./bootstrap.cjs');
 const {lessonKey, inside, apiPath, navigationState} = require('./core.cjs');
 let instance;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -20,13 +21,14 @@ class Hub {
     this.test=vscode.tests.createTestController('visionLearning.tests','视觉练习验收');
     this.test.createRunProfile('多样例验收',vscode.TestRunProfileKind.Run,(request,token)=>this.testRun(request,token),true);
     this.runtime=path.join(context.extensionPath,'runtime');
+    this.setupControllers=new Set();context.subscriptions.push({dispose:()=>{for(const c of this.setupControllers)c.abort();}});
     this.known=[];this.stopping=false;this.tasks=new Set();this.debugSessions=new Set();
     context.subscriptions.push(vscode.debug.onDidStartDebugSession(session=>{if(session.configuration.visionLearning)this.debugSessions.add(session);}),vscode.debug.onDidTerminateDebugSession(session=>this.debugSessions.delete(session)));
     this.status=vscode.window.createStatusBarItem('visionLearning.progress',vscode.StatusBarAlignment.Left,30);
     this.status.name='视觉学习进度';this.status.command='visionLearning.continue';this.status.text='$(book) 视觉学习';this.status.show();
     this.updater=new Updater(context,this.output);
     context.subscriptions.push(this.output,this.events,this.test,this.status,this.updater);
-    context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e=>{if(e.affectsConfiguration('visionLearning.pythonPath')&&this.service)this.output.appendLine('解释器设置已改变，请执行 Vision: 重启学习服务 使其生效。');}));
+    context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e=>{if(e.affectsConfiguration('visionLearning.pythonPath')){if(this.project)this.context.workspaceState.update('managed.'+workspaceKey(this.project),false);if(this.service)this.output.appendLine('解释器设置已改变，请执行 Vision: 重启学习服务 使其生效。');}}));
   }
   async runtimePath() {
     if(!await exists(path.join(this.runtime,'app_server.py')))this.runtime=path.resolve(this.context.extensionPath,'../..');
@@ -45,6 +47,11 @@ class Hub {
   }
   async python() {
     await this.folder();await this.runtimePath();
+    this.managedOutdated=false;this.usingManaged=false;
+    if(this.context.workspaceState.get('managed.'+workspaceKey(this.project),false)){
+      const managed=await readManaged(this.managedOptions());
+      if(managed){this.usingManaged=true;this.managedOutdated=managed.stale;return managed.python;}
+    }
     const config=vscode.workspace.getConfiguration('visionLearning',vscode.Uri.file(this.project)).get('pythonPath');
     if(config)return config;
     const suffix=process.platform==='win32'?'Scripts/python.exe':'bin/python';
@@ -53,7 +60,7 @@ class Hub {
     }
     const py=vscode.extensions.getExtension('ms-python.python');
     if(py){const api=await py.activate();const environment=api.environments?.getActiveEnvironmentPath(vscode.Uri.file(this.project));if(environment?.path){const resolved=await api.environments.resolveEnvironment(environment);if(resolved?.executable?.uri)return resolved.executable.uri.fsPath;}}
-    return process.platform==='win32'?'python':'python3';
+    return findSystemPython();
   }
   async ensure() {
     if(this.service)return this.service;
@@ -61,9 +68,10 @@ class Hub {
     this.starting=this.start().finally(()=>{this.starting=null;});return this.starting;
   }
   async start() {
+    if(this.setupJob)throw new Error('正在自动配置环境，请等待进度通知完成。');
     await this.folder();await this.runtimePath();this.pythonExe=await this.python();
-    const report=await probePython(this.pythonExe);this.output.appendLine(describeReport(report));
-    if(!report.ok)throw new Error('学习环境尚未就绪。请执行“Vision: Python 环境设置与检查”，查看缺失依赖与解释器。');
+    const report=await probePython(this.pythonExe,{isolated:this.usingManaged});this.output.appendLine(describeReport(report));
+    if(!report.ok||this.managedOutdated){const error=new Error(this.managedOutdated?'插件依赖已更新，请一键配置新环境后继续学习。':'学习环境尚未就绪。点击一键配置即可自动准备 Python 和基础依赖。');error.code='ENVIRONMENT_MISSING';throw error;}
     this.failure=null;
     await fs.mkdir(this.data,{recursive:true});
     if(!inside(await fs.realpath(this.project),await fs.realpath(this.root)))throw new Error('学习目录不能链接到工程之外。');
@@ -83,7 +91,7 @@ class Hub {
     const port=await freePort(),control=crypto.randomBytes(32).toString('hex'),id=crypto.randomBytes(16).toString('hex');
     const child=spawn(this.pythonExe,[path.join(this.runtime,'app_server.py'),'--port',String(port),'--managed'],{
       cwd:this.runtime,windowsHide:true,stdio:['pipe','pipe','pipe'],
-      env:{...process.env,PYTHONUTF8:'1',VLH_DATA_ROOT:this.data,VLH_WORKSPACE:this.root,VLH_CONTROL:control,VLH_INSTANCE:id}
+      env:{...process.env,...(this.usingManaged?{PYTHONHOME:'',PYTHONPATH:'',PYTHONNOUSERSITE:'1'}:{}),PYTHONUTF8:'1',VLH_DATA_ROOT:this.data,VLH_WORKSPACE:this.root,VLH_CONTROL:control,VLH_INSTANCE:id}
     });
     let spawnError;child.on('error',e=>{spawnError=e;});
     child.stdout.on('data',s=>this.output.append(s.toString()));child.stderr.on('data',s=>this.output.append(s.toString()));
@@ -131,13 +139,13 @@ class Hub {
   async refresh(){if(!this.service)return;this.boot=await this.request('/bootstrap');this.updateStatus();this.events.fire();this.panel?.webview.postMessage({type:'vlh-refresh'});}
   async getChildren(item) {
     try {await this.ensure();if(item?.course)return this.boot.lessons.filter(l=>l.course===item.course).map(l=>({lesson:l.id,label:l.id+' '+l.title}));if(item)return [];return [{page:'continue',label:'继续上次练习'},{page:'home',label:'学习总览'},{page:'projects',label:'工程项目实训'},...this.boot.courses.map(c=>({course:c.id,label:c.id+' '+c.title})),{page:'lab',label:'图像实验室'},{page:'resources',label:'学习资料库'},{page:'records',label:'记录、备份与清除'}];}
-    catch(error){this.output.appendLine(error.message);return [{page:'setup',label:'配置环境 / 打开学习工程'}];}
+    catch(error){this.output.appendLine(error.message);return [{page:'autoSetup',label:'一键配置学习环境（无需预装 Python）'},{page:'setup',label:'环境检查 / 选择已有 Python'}];}
   }
   getTreeItem(item) {
     const tree=new vscode.TreeItem(item.label,item.course?vscode.TreeItemCollapsibleState.Collapsed:vscode.TreeItemCollapsibleState.None);
     if(item.lesson){tree.description=this.boot?.passed[item.lesson]?'已验收':'待练习';tree.command={command:'visionLearning.exercise',title:'练习',arguments:[item.lesson]};}
     else if(item.course){const keys=this.boot.courses.find(c=>c.id===item.course)?.lessons||[];tree.description=keys.filter(k=>this.boot.passed[k]).length+' / '+keys.length;tree.tooltip='本章正式验收进度';}
-    else if(item.page)tree.command={command:item.page==='setup'?'visionLearning.environment':item.page==='continue'?'visionLearning.continue':'visionLearning.open',title:'打开',arguments:[item.page]};
+    else if(item.page)tree.command={command:item.page==='autoSetup'?'visionLearning.setupEnvironment':item.page==='setup'?'visionLearning.environment':item.page==='continue'?'visionLearning.continue':'visionLearning.open',title:'打开',arguments:[item.page]};
     return tree;
   }
   async show(page,lesson) {
@@ -279,8 +287,8 @@ class Hub {
   async native(key,debug) {
     await this.ensure();key=this.currentKey(key);await this.saveFiles();
     const args=['--workspace',this.root,'--lesson',key,'--output',path.join(this.data,'debug',key)];
-    if(debug){if(!vscode.extensions.getExtension('ms-python.debugpy'))throw new Error('请自行安装 Microsoft Python Debugger 扩展后再调试。');return vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(vscode.Uri.file(this.project)),{name:'Vision '+key,type:'debugpy',request:'launch',module:'learning.debug_runner',python:this.pythonExe,args,cwd:this.runtime,console:'integratedTerminal',justMyCode:false,visionLearning:true,env:{PYTHONUTF8:'1',PYTHONPATH:this.runtime}});}
-    const execution=new vscode.ProcessExecution(this.pythonExe,['-m','learning.debug_runner',...args],{cwd:this.runtime,env:{PYTHONUTF8:'1',PYTHONPATH:this.runtime}});
+    if(debug){if(!vscode.extensions.getExtension('ms-python.debugpy'))throw new Error('请自行安装 Microsoft Python Debugger 扩展后再调试。');return vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(vscode.Uri.file(this.project)),{name:'Vision '+key,type:'debugpy',request:'launch',module:'learning.debug_runner',python:this.pythonExe,args,cwd:this.runtime,console:'integratedTerminal',justMyCode:false,visionLearning:true,env:{...(this.usingManaged?{PYTHONHOME:'',PYTHONNOUSERSITE:'1'}:{}),PYTHONUTF8:'1',PYTHONPATH:this.runtime}});}
+    const execution=new vscode.ProcessExecution(this.pythonExe,['-m','learning.debug_runner',...args],{cwd:this.runtime,env:{...(this.usingManaged?{PYTHONHOME:'',PYTHONNOUSERSITE:'1'}:{}),PYTHONUTF8:'1',PYTHONPATH:this.runtime}});
     const task=new vscode.Task({type:'visionLearning',lesson:key},vscode.TaskScope.Workspace,'Vision '+key,'Vision',execution,[]);const taskRun=await vscode.tasks.executeTask(task);this.tasks.add(taskRun);const ended=vscode.tasks.onDidEndTask(e=>{if(e.execution===taskRun){this.tasks.delete(taskRun);ended.dispose();}});return true;
   }
   async run(key,verify=true,token,onStart) {
@@ -306,9 +314,45 @@ class Hub {
     if(await vscode.window.showWarningMessage('重置 '+key+' 到空白练习？当前代码会先备份到 .vision-backups。',{modal:true},'备份并重置')!=='备份并重置')return false;
     await this.saveFiles();const result=await this.request('/workspace/reset/'+key,'POST',{scope:'exercise',confirmation:'CLEAR'});await this.refresh();await vscode.window.showInformationMessage('原代码备份：'+result.backup);return true;
   }
+  managedOptions(){return {storage:this.context.globalStorageUri.fsPath,workspace:this.project,requirements:path.join(this.runtime,'requirements.lock.txt')};}
+  async setupEnvironment(){
+    if(this.setupJob)return this.setupJob;
+    await this.folder();await this.runtimePath();
+    if(this.setupJob)return this.setupJob;
+    if(this.starting)await this.starting.catch(()=>{});this.ensureIdle();
+    if(!supported())throw new Error('一键配置目前支持 Windows x64。此系统可在环境菜单选择已有 Python 3.12 环境。');
+    // This command is the explicit action; activation/tree refresh never downloads.
+    this.setupJob=this.configureEnvironment().finally(()=>{this.setupJob=null;this.events.fire();});
+    return this.setupJob;
+  }
+  async configureEnvironment(){
+    await this.stop();this.output.show(true);
+    try{
+      const result=await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,title:'Vision 一键配置学习环境',cancellable:true},async(progress,token)=>{
+        const controller=new AbortController();this.setupControllers.add(controller);
+        const listener=token.onCancellationRequested(()=>controller.abort());if(token.isCancellationRequested)controller.abort();
+        try{return await bootstrap({...this.managedOptions(),packageIndex:vscode.workspace.getConfiguration('visionLearning',vscode.Uri.file(this.project)).get('packageIndex','pypi'),signal:controller.signal,onProgress:message=>{progress.report({message});if(/^[1-4]\/4/.test(message))this.output.appendLine(message);},onOutput:text=>this.output.append(text)});}
+        finally{listener.dispose();this.setupControllers.delete(controller);}
+      });
+      await this.context.workspaceState.update('managed.'+workspaceKey(this.project),true);
+      this.pythonExe=result.python;this.failure=null;
+      const editorPython=vscode.extensions.getExtension('ms-python.python');
+      if(editorPython){try{const api=await editorPython.activate();if(api.environments?.updateActiveEnvironmentPath)await api.environments.updateActiveEnvironmentPath(result.python,vscode.Uri.file(this.project));}catch(error){this.output.appendLine('Python 编辑扩展未能切换解释器，可在 Python: Select Interpreter 中选择上方路径：'+error.message);}}
+      this.output.appendLine('自动配置完成。解释器：'+result.python);
+      this.output.appendLine('运行、验收和调试使用此解释器；学习数据仍保存在学习文件夹。');
+      vscode.window.showInformationMessage('学习环境已就绪：Python '+result.pythonVersion+'、OpenCV 和 NumPy。无需配置系统 PATH。');
+      return true;
+    }catch(error){
+      this.output.appendLine('自动配置未完成：'+error.message);
+      vscode.window.showWarningMessage(error.message+' 已有环境和学习记录保留；可再次执行一键配置。','查看日志').then(choice=>{if(choice==='查看日志')this.output.show();});return false;
+    }
+  }
   async environment() {
-    await this.folder();await this.runtimePath();const choice=await vscode.window.showQuickPick(['检查当前环境','选择 Python 可执行文件','在终端安装项目依赖','查看扩展依赖说明']);if(!choice)return;
-    if(choice==='选择 Python 可执行文件'){const selected=await vscode.window.showOpenDialog({canSelectMany:false,canSelectFiles:true,canSelectFolders:false,title:'选择学习环境中的 python.exe / python'});if(selected?.[0]){await this.stop();await vscode.workspace.getConfiguration('visionLearning',vscode.Uri.file(this.project)).update('pythonPath',selected[0].fsPath,vscode.ConfigurationTarget.WorkspaceFolder);this.events.fire();}return;}
+    await this.folder();await this.runtimePath();const choice=await vscode.window.showQuickPick(['一键配置学习环境（推荐新手）','检查当前环境','选择依赖下载源','打开学习环境终端','选择 Python 可执行文件','在终端安装项目依赖','查看扩展依赖说明']);if(!choice)return;
+    if(choice==='一键配置学习环境（推荐新手）'){if(await this.setupEnvironment())await this.show('home');return;}
+    if(choice==='选择依赖下载源'){const pick=await vscode.window.showQuickPick([{label:'PyPI 官方源',value:'pypi'},{label:'清华镜像',value:'tsinghua'}],{title:'仅用于插件一键配置，不修改系统 pip 设置'});if(pick)await vscode.workspace.getConfiguration('visionLearning').update('packageIndex',pick.value,vscode.ConfigurationTarget.Global);return;}
+    if(choice==='打开学习环境终端'){await this.ensure();const directory=path.dirname(this.pythonExe);const terminal=vscode.window.createTerminal({name:'Vision 学习环境',cwd:this.project,env:{PATH:[directory,path.join(directory,'Scripts'),process.env.PATH||''].join(path.delimiter),PYTHONHOME:null,PYTHONPATH:null,PYTHONNOUSERSITE:'1',PYTHONUTF8:'1'}});terminal.show();return;}
+    if(choice==='选择 Python 可执行文件'){const selected=await vscode.window.showOpenDialog({canSelectMany:false,canSelectFiles:true,canSelectFolders:false,title:'选择学习环境中的 python.exe / python'});if(selected?.[0]){await this.stop();await this.context.workspaceState.update('managed.'+workspaceKey(this.project),false);await vscode.workspace.getConfiguration('visionLearning',vscode.Uri.file(this.project)).update('pythonPath',selected[0].fsPath,vscode.ConfigurationTarget.WorkspaceFolder);this.events.fire();}return;}
     if(choice==='在终端安装项目依赖'){
       const python=await this.python();if(await vscode.window.showWarningMessage('将通过 pip 安装到以下解释器：'+python+'。建议先使用独立虚拟环境。',{modal:true},'安装依赖')!=='安装依赖')return;
       const task=new vscode.Task({type:'visionLearning.install'},vscode.TaskScope.Workspace,'Vision 安装依赖','Vision',new vscode.ProcessExecution(python,['-m','pip','install','-r',path.join(this.runtime,'requirements.lock.txt')],{cwd:this.runtime}),[]);await vscode.tasks.executeTask(task);return;
@@ -344,8 +388,9 @@ class Hub {
 
 function activate(context) {
   const hub=instance=new Hub(context);context.subscriptions.push(vscode.window.registerTreeDataProvider('visionLearning.courses',hub));
-  const register=(id,fn)=>context.subscriptions.push(vscode.commands.registerCommand('visionLearning.'+id,async(...args)=>{try{return await fn(...args);}catch(e){hub.output.appendLine(e.stack||e.message);await vscode.window.showErrorMessage(e.message);}}));
+  const register=(id,fn)=>context.subscriptions.push(vscode.commands.registerCommand('visionLearning.'+id,async(...args)=>{try{return await fn(...args);}catch(e){hub.output.appendLine(e.stack||e.message);if(e.code==='ENVIRONMENT_MISSING'){const choice=await vscode.window.showInformationMessage(e.message+' 首次配置需要联网下载，支持 Windows x64。','一键配置','环境设置');if(choice==='一键配置'&&await hub.setupEnvironment())return hub.show('home');if(choice==='环境设置')return hub.environment();return;}await vscode.window.showErrorMessage(e.message);}}));
   register('open',page=>hub.show(page));
+  register('setupEnvironment',async()=>{if(await hub.setupEnvironment())await hub.show('home');});
   register('continue',()=>hub.resume());register('restart',()=>hub.restart());register('checkUpdate',()=>hub.updater.check(true));
   hub.updater.schedule();
   register('exercise',async key=>{await hub.ensure();if(!key){const pick=await vscode.window.showQuickPick(hub.boot.lessons.map(l=>({label:l.id+' '+l.title,key:l.id})));key=pick?.key;}if(key){await hub.show('practice',key);return hub.openExercise(key);}});

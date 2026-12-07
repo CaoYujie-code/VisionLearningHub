@@ -1,5 +1,7 @@
 # Vision Learning Hub · 视觉学习
 
+**0.23.0：没有 Python 也能一键开始。** Windows x64 用户安装插件后，可自动准备独立 Python、OpenCV、NumPy 和学习服务依赖；显示四阶段进度，支持取消、重试与环境复用，成功后进入平台。保留已有解释器与学习记录，新增学习环境终端。首次配置需要联网。[首次使用指南](https://github.com/CaoYujie-code/VisionLearningHub/blob/main/VisionLearningHub/docs/首次自动配置环境指南-0.23.0.md)。
+
 **0.22.0：记录下一步与卡点，建立自己的复习清单。** 学习台新增“下一步学 / 暂时卡住 / 待复习”三种个人安排，支持备注、筛选、搜索、局部清除及随笔记导出；保存失败保留输入，未保存编辑有离开保护。安排与正式成绩独立，并纳入完整备份。[使用指南](https://github.com/CaoYujie-code/VisionLearningHub/blob/main/VisionLearningHub/docs/学习安排与卡点复习指南-0.22.0.md)。
 
 **0.21.0：把学习记录集中到“我的学习台”。** 首页可检索题目与观察笔记，筛选继续学习、结果待检查和待正式验收的题；一键恢复图解位置或回原题练习，并导出全部图解笔记。自查、导入状态与正式成绩分别显示，覆盖现有 **44 道基础题**。[使用指南](https://github.com/CaoYujie-code/VisionLearningHub/blob/main/VisionLearningHub/docs/学习台与笔记复习指南-0.21.0.md)。
@@ -38,7 +40,7 @@ E07 新增 ORB 特征、Hamming 筛选、RANSAC 定位、拟合对比、匹配�
 
 可选安装的本地学习扩展：33 章课程、44 道 Python 练习与9个多文件工程、12 种 OpenCV 图像实验、35 份官方资料、资料收藏与 SQLite 学习记录。
 
-安装 VSIX 后，在 VS Code 打开学习文件夹，点击“视觉学习”。用 **Vision: Python 环境设置与检查** 配置 Python 3.12 和项目依赖。Python / Pylance / Python Debugger 由用户自行选择安装，不会自动强制安装。
+安装 VSIX 后，在 VS Code 打开学习文件夹，点击“视觉学习”。Windows x64 用户执行 **Vision: 一键配置学习环境**，即可联网自动准备 Python 和项目依赖；其他系统或已有环境可通过 **Vision: Python 环境设置与检查** 选择。Python / Pylance / Python Debugger 由用户自行选择安装，不会自动强制安装。
 
 课程、图像和报告在学习面板中查看；代码位于 `.vision-learning/exercises/`，直接在原生编辑器编写。支持终端运行、断点调试、面板验收和测试资源管理器。
 
